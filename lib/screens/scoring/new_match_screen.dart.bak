@@ -1,0 +1,492 @@
+import 'package:flutter/material.dart';
+import '../../services/scoring_service.dart';
+import '../../services/team_service.dart';
+import '../../models/team_model.dart';
+import 'toss_screen.dart';
+
+class NewMatchScreen extends StatefulWidget {
+  const NewMatchScreen({super.key});
+
+  @override
+  State<NewMatchScreen> createState() => _NewMatchScreenState();
+}
+
+class _NewMatchScreenState extends State<NewMatchScreen> {
+  final _scoringService = ScoringService();
+  final _teamService = TeamService();
+  final _venueController = TextEditingController();
+
+  TeamModel? _team1;
+  TeamModel? _team2;
+  int _overs = 20;
+  DateTime? _matchDate;
+  TimeOfDay? _matchTime;
+  bool _isLoading = false;
+
+  final List<int> _overOptions = [5, 10, 15, 20, 25, 30, 40, 50];
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: now.subtract(const Duration(days: 1)),
+      lastDate: now.add(const Duration(days: 365)),
+      builder: (context, child) => Theme(
+        data: ThemeData.dark().copyWith(
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF00C853),
+            surface: Color(0xFF141824),
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) setState(() => _matchDate = picked);
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.now(),
+      builder: (context, child) => Theme(
+        data: ThemeData.dark().copyWith(
+          colorScheme: const ColorScheme.dark(
+            primary: Color(0xFF00C853),
+            surface: Color(0xFF141824),
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked != null) setState(() => _matchTime = picked);
+  }
+
+  Future<void> _createMatch() async {
+    if (_team1 == null || _team2 == null) {
+      _showError('Please select both teams');
+      return;
+    }
+    if (_team1!.id == _team2!.id) {
+      _showError('Please select different teams');
+      return;
+    }
+
+    setState(() => _isLoading = true);
+    try {
+      // Combine date and time
+      DateTime? matchDateTime;
+      if (_matchDate != null) {
+        final time = _matchTime ?? const TimeOfDay(hour: 9, minute: 0);
+        matchDateTime = DateTime(
+          _matchDate!.year,
+          _matchDate!.month,
+          _matchDate!.day,
+          time.hour,
+          time.minute,
+        );
+      }
+
+      final match = await _scoringService.createMatch(
+        team1Id: _team1!.id,
+        team2Id: _team2!.id,
+        overs: _overs,
+        venue: _venueController.text.trim().isEmpty
+            ? null
+            : _venueController.text.trim(),
+        matchDate: matchDateTime,
+      );
+
+      if (mounted) {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(
+            builder: (_) => TossScreen(
+              matchId: match['id'],
+              team1: _team1!,
+              team2: _team2!,
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      _showError(e.toString());
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  void _showError(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), backgroundColor: Colors.red),
+    );
+  }
+
+  Future<void> _selectTeam(bool isTeam1) async {
+    final teams = await _teamService.getAllTeamsForMatch();
+    if (!mounted) return;
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF141824),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'Select Team',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: teams.length,
+              itemBuilder: (_, i) {
+                final team = teams[i];
+                return ListTile(
+                  leading: Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF00C853), Color(0xFF1B5E20)],
+                      ),
+                    ),
+                    child: Center(
+                      child: Text(
+                        team.name[0],
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+                  title: Text(
+                    team.name,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: team.city != null
+                      ? Text(
+                          team.city!,
+                          style: TextStyle(color: Colors.white38),
+                        )
+                      : null,
+                  onTap: () {
+                    setState(() {
+                      if (isTeam1) _team1 = team;
+                      else _team2 = team;
+                    });
+                    Navigator.pop(context);
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF0A0E1A),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF141824),
+        elevation: 0,
+        title: const Text(
+          'New Match',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+        ),
+        iconTheme: const IconThemeData(color: Colors.white),
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            // Teams
+            _buildSectionLabel('SELECT TEAMS'),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(child: _buildTeamSelector(_team1, true, 'Team 1')),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Text(
+                    'VS',
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.4),
+                      fontWeight: FontWeight.w900,
+                      fontSize: 18,
+                    ),
+                  ),
+                ),
+                Expanded(child: _buildTeamSelector(_team2, false, 'Team 2')),
+              ],
+            ),
+
+            const SizedBox(height: 28),
+
+            // Overs
+            _buildSectionLabel('OVERS'),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: _overOptions.map((over) {
+                final isSelected = _overs == over;
+                return GestureDetector(
+                  onTap: () => setState(() => _overs = over),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 10),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      color: isSelected
+                          ? const Color(0xFF00C853)
+                          : Colors.white.withOpacity(0.08),
+                    ),
+                    child: Text(
+                      '$over',
+                      style: TextStyle(
+                        color: isSelected ? Colors.white : Colors.white54,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+
+            const SizedBox(height: 28),
+
+            // Date & Time
+            _buildSectionLabel('MATCH DATE & TIME'),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: _pickDate,
+                    child: _buildDateTimeBox(
+                      icon: Icons.calendar_today_outlined,
+                      label: _matchDate == null
+                          ? 'Select Date'
+                          : '${_matchDate!.day}/${_matchDate!.month}/${_matchDate!.year}',
+                      isSet: _matchDate != null,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: GestureDetector(
+                    onTap: _pickTime,
+                    child: _buildDateTimeBox(
+                      icon: Icons.access_time,
+                      label: _matchTime == null
+                          ? 'Select Time'
+                          : _matchTime!.format(context),
+                      isSet: _matchTime != null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+
+            const SizedBox(height: 28),
+
+            // Venue
+            _buildSectionLabel('VENUE (Optional)'),
+            const SizedBox(height: 12),
+            Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.white.withOpacity(0.1)),
+                color: Colors.white.withOpacity(0.05),
+              ),
+              child: TextField(
+                controller: _venueController,
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: 'e.g. Eden Gardens, Kolkata',
+                  hintStyle:
+                      TextStyle(color: Colors.white.withOpacity(0.3)),
+                  prefixIcon: const Icon(
+                    Icons.location_on_outlined,
+                    color: Colors.white38,
+                    size: 20,
+                  ),
+                  border: InputBorder.none,
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 16),
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 40),
+
+            SizedBox(
+              width: double.infinity,
+              height: 56,
+              child: ElevatedButton(
+                onPressed: _isLoading ? null : _createMatch,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF00C853),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: _isLoading
+                    ? const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          color: Colors.white,
+                          strokeWidth: 2,
+                        ),
+                      )
+                    : const Text(
+                        'Schedule Match 🏏',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSectionLabel(String label) {
+    return Text(
+      label,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: Colors.white.withOpacity(0.5),
+        letterSpacing: 1.5,
+      ),
+    );
+  }
+
+  Widget _buildDateTimeBox({
+    required IconData icon,
+    required String label,
+    required bool isSet,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isSet
+              ? const Color(0xFF00C853).withOpacity(0.4)
+              : Colors.white.withOpacity(0.1),
+        ),
+        color: isSet
+            ? const Color(0xFF00C853).withOpacity(0.05)
+            : Colors.white.withOpacity(0.05),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            icon,
+            color: isSet ? const Color(0xFF00C853) : Colors.white38,
+            size: 18,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: isSet ? Colors.white : Colors.white38,
+                fontSize: 13,
+                fontWeight:
+                    isSet ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTeamSelector(
+      TeamModel? team, bool isTeam1, String placeholder) {
+    return GestureDetector(
+      onTap: () => _selectTeam(isTeam1),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: team != null
+                ? const Color(0xFF00C853).withOpacity(0.4)
+                : Colors.white.withOpacity(0.1),
+          ),
+          color: team != null
+              ? const Color(0xFF00C853).withOpacity(0.05)
+              : Colors.white.withOpacity(0.03),
+        ),
+        child: Column(
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: team != null
+                    ? const LinearGradient(
+                        colors: [Color(0xFF00C853), Color(0xFF1B5E20)],
+                      )
+                    : null,
+                color:
+                    team == null ? Colors.white.withOpacity(0.08) : null,
+              ),
+              child: Center(
+                child: team != null
+                    ? Text(
+                        team.name[0],
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 22,
+                        ),
+                      )
+                    : const Icon(Icons.add, color: Colors.white38),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              team?.name ?? placeholder,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              style: TextStyle(
+                color: team != null ? Colors.white : Colors.white38,
+                fontWeight: FontWeight.w700,
+                fontSize: 12,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
